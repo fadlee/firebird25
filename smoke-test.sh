@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-image=${1:-firebird:2.5.9-arm64}
+image=${1:-firebird25:ss-local}
 platform=${2:-linux/arm64}
 fixture=${3:-}
-variant=${4:-sc}
-if [[ $image == --seed ]]; then variant=${3:-sc}; fi
+variant=${4:-ss}
+if [[ $image == --seed ]]; then variant=${3:-ss}; fi
 case $variant in
     sc) server=fb_smp_server; digest=00b80810d5fc005e296f17967691a7270888655816f116da76de024d17288429 ;;
     ss) server=fbserver; digest=b363e72627bd74ab5e2d77b9de621d3d5942eb803147d819b62e6e5782f78d01 ;;

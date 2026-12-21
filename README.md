@@ -7,7 +7,7 @@ Drop-in replacements for the SuperClassic and SuperServer variants of [`jacobalb
 | `jacobalberty/firebird:v2.5.9-sc` | `ghcr.io/fadlee/firebird25:v2.5.9-sc` | SuperClassic |
 | `jacobalberty/firebird:v2.5.9-ss` | `ghcr.io/fadlee/firebird25:v2.5.9-ss` | SuperServer |
 
-`ghcr.io/fadlee/firebird25:2.5.9` remains an alias for SuperClassic.
+SuperServer is the default. `ghcr.io/fadlee/firebird25`, `:latest`, and `:2.5.9` resolve to the same image as `:v2.5.9-ss`. If you previously used `:2.5.9` and want to stay on SuperClassic, switch to `:v2.5.9-sc` before pulling again.
 
 > **Legacy software:** Firebird 2.5 is end-of-life. Keep TCP port `3050` off the public internet and use this image only for workloads that still require 2.5.
 
@@ -30,7 +30,7 @@ docker run -d --name firebird25 \
   -p 127.0.0.1:3050:3050 \
   -v firebird25:/firebird \
   -e FIREBIRD_DATABASE=app.fdb \
-  ghcr.io/fadlee/firebird25:v2.5.9-sc
+  ghcr.io/fadlee/firebird25:v2.5.9-ss
 ```
 
 Connect as `SYSDBA` using the database string `localhost:/firebird/data/app.fdb`. On first startup, the image generates the password unless you supply `ISC_PASSWORD` or `ISC_PASSWORD_FILE`. To read it, run `docker exec firebird25 cat /firebird/etc/SYSDBA.password` in a private terminal. Firebird 2.5 uses only the first eight bytes of a password.
@@ -70,10 +70,10 @@ Build and test on a native Linux AMD64 or ARM64 Docker host:
 
 ```sh
 platform="linux/$(docker version --format '{{.Server.Arch}}')"
-variant=ss # Use sc for SuperClassic, which is also the Dockerfile default.
-docker buildx build --platform "$platform" --build-arg "FIREBIRD_VARIANT=$variant" \
-  --load -t "firebird25:$variant-local" .
-./smoke-test.sh "firebird25:$variant-local" "$platform" "" "$variant"
+docker buildx build --platform "$platform" --load -t firebird25:ss-local .
+./smoke-test.sh firebird25:ss-local "$platform"
 ```
+
+To build SuperClassic, pass `--build-arg FIREBIRD_VARIANT=sc` and use a separate tag.
 
 The [GitHub Actions workflow](.github/workflows/firebird.yml) builds and tests both variants natively on each architecture. Successful runs on `main` publish the multi-architecture tags above. Pin a digest if you need an immutable deployment.

@@ -114,7 +114,7 @@ jobs:
             docker push "$IMAGE:$build-$arch"
           done
           tags=("v2.5.9-$VARIANT")
-          if [[ $VARIANT == sc ]]; then tags+=(2.5.9); fi
+          if [[ $VARIANT == ss ]]; then tags+=(2.5.9 latest); fi
           flags=()
           for tag in "${tags[@]}"; do flags+=(-t "$IMAGE:$tag"); done
           docker buildx imagetools create "${flags[@]}" "$IMAGE:$build-amd64" "$IMAGE:$build-arm64"

@@ -19,7 +19,7 @@ RUN curl -fsSL --retry 3 -o firebird.tar.bz2 https://github.com/FirebirdSQL/fire
     && tar -xf firebird.tar.bz2 --strip-components=1 \
     && cp /usr/share/misc/config.guess /usr/share/misc/config.sub builds/make.new/config/
 
-ARG FIREBIRD_VARIANT=sc
+ARG FIREBIRD_VARIANT=ss
 # Keep upstream build phases serial; parallelize compilation within each phase.
 RUN --mount=type=cache,target=/root/.cache/ccache \
     case "$FIREBIRD_VARIANT" in \
