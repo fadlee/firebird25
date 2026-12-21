@@ -11,6 +11,18 @@ Drop-in replacements for the SuperClassic and SuperServer variants of [`jacobalb
 
 > **Legacy software:** Firebird 2.5 is end-of-life. Keep TCP port `3050` off the public internet and use this image only for workloads that still require 2.5.
 
+## SuperClassic (SC) vs. SuperServer (SS)
+
+Both use one multithreaded server process. In Firebird 2.5, the key differences are how connections cache database pages and how local tools access the database:
+
+| | SuperClassic (`sc`) | SuperServer (`ss`) |
+| --- | --- | --- |
+| Server binary | `fb_smp_server` | `fbserver` |
+| Page cache | Separate for each connection; memory use can grow as more clients connect. | Shared by connections to the same database, which can reduce memory use when many clients open it. |
+| Local access on Linux | Supports TCP and direct file access through `libfbembed`, subject to filesystem permissions. | Clients, including local tools, connect through the server (use `localhost:`). The server holds an exclusive lock on each open database file. |
+
+For a drop-in replacement, keep the variant you already use. Choose SC if existing scripts need embedded access; consider SS if all clients use TCP and per-connection cache memory is a concern. Never run both containers against the same live volume. See the [Firebird 2.5 architecture guide](https://www.firebirdsql.org/manual/qsg25-appx-architectures.html).
+
 ## Quick start
 
 ```sh
