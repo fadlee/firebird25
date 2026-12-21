@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build/icu
-# Match the ICU collation version used by jacobalberty/firebird:v2.5.9-sc.
+# Match the ICU collation version used by jacobalberty/firebird 2.5.9.
 RUN curl -fsSL --retry 3 -o icu.tgz https://github.com/unicode-org/icu/releases/download/release-52-2/icu4c-52_2-src.tgz \
     && echo '16f92112105e6170cbfa834d5767a4a7a5a028c0cecf5f3ebd7f4dc46256ea84  icu.tgz' | sha256sum -c - \
     && tar -xf icu.tgz --strip-components=1 \
@@ -19,10 +19,16 @@ RUN curl -fsSL --retry 3 -o firebird.tar.bz2 https://github.com/FirebirdSQL/fire
     && tar -xf firebird.tar.bz2 --strip-components=1 \
     && cp /usr/share/misc/config.guess /usr/share/misc/config.sub builds/make.new/config/
 
+ARG FIREBIRD_VARIANT=sc
 # Keep upstream build phases serial; parallelize compilation within each phase.
 RUN --mount=type=cache,target=/root/.cache/ccache \
-    export PATH="/usr/lib/ccache:$PATH" \
-    && CXX='g++ -std=gnu++03' CFLAGS=-fcommon ./configure \
+    case "$FIREBIRD_VARIANT" in \
+        sc) set -- --disable-superserver ;; \
+        ss) set -- --enable-superserver ;; \
+        *) echo "FIREBIRD_VARIANT must be sc or ss" >&2; exit 1 ;; \
+    esac \
+    && export PATH="/usr/lib/ccache:$PATH" \
+    && CXX='g++ -std=gnu++03' CFLAGS=-fcommon ./configure "$@" \
     --prefix=/usr/local/firebird --with-system-editline --with-system-icu \
     --with-fbsbin=/usr/local/firebird/bin --with-fbintl=/usr/local/firebird/intl \
     --with-fbhelp=/usr/local/firebird/help --with-fbsample-db=/usr/local/firebird/examples/empbuild \
@@ -33,7 +39,20 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
     && printf '\n$(FIREBIRD)/examples/README: $(EMPLOYEE_DB)\n' >> gen/examples/Makefile.examples \
     && make -j"$(nproc)"
 
-RUN make -C gen -f Makefile.install buildImageDir \
+# SS keeps its public tools client-only and uses private embedded tools to bootstrap offline.
+RUN --mount=type=cache,target=/root/.cache/ccache \
+    export PATH="/usr/lib/ccache:$PATH" \
+    && make -C gen -f Makefile.install buildImageDir \
+    && if [ "$FIREBIRD_VARIANT" = ss ]; then \
+        bootstrap=gen/buildroot/usr/local/firebird/bootstrap; \
+        mkdir "$bootstrap" \
+        && make -C gen -f Makefile.libfbembed -j"$(nproc)" libfbembed \
+        && make -C gen -f Makefile.embed.isql -j"$(nproc)" ISQL="../$bootstrap/isql" isql \
+        && make -C gen -f Makefile.embed.util -j"$(nproc)" GSEC="../$bootstrap/gsec" gsec \
+        && cp -a gen/firebird/lib/libfbembed.so* "$bootstrap/" \
+        && strip --strip-unneeded "$bootstrap/isql" "$bootstrap/gsec" "$bootstrap/libfbembed.so" \
+        && chmod 0700 "$bootstrap"; \
+    fi \
     && mv gen/buildroot/firebird gen/buildroot/usr/local/firebird/skel \
     && mkdir -p gen/buildroot/usr/local/lib \
     && cp -a /usr/local/lib/libicudata.so.52* /usr/local/lib/libicui18n.so.52* /usr/local/lib/libicuuc.so.52* gen/buildroot/usr/local/lib/ \

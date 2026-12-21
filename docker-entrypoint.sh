@@ -9,6 +9,17 @@ fi
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
+bootstrap() {
+    local tool=$1
+    shift
+    if [[ -x $PREFIX/bin/fbserver ]]; then
+        # SS has no local engine in its client library.
+        LD_LIBRARY_PATH="$PREFIX/bootstrap" "$PREFIX/bootstrap/$tool" "$@"
+    else
+        "$PREFIX/bin/$tool" "$@"
+    fi
+}
+
 file_env() {
     local var=$1 file=${1}_FILE value=${!1:-}
     if [[ -n ${!file:-} ]]; then
@@ -52,7 +63,7 @@ if [[ ! -e $VOLUME/system/security2.fdb ]]; then (
     work=$(mktemp -d "$VOLUME/system/.init.XXXXXX")
     trap 'rm -rf -- "$work"; if [[ -n ${credentials:-} ]]; then rm -f -- "$credentials"; fi' EXIT
     cp "$PREFIX/skel/system/security2.fdb" "$work/security2.fdb"
-    gsec -database "$work/security2.fdb" -modify SYSDBA -pw "$sysdba_password"
+    bootstrap gsec -database "$work/security2.fdb" -modify SYSDBA -pw "$sysdba_password"
     chown firebird:firebird "$work/security2.fdb"
     credentials=$(mktemp "$VOLUME/etc/.SYSDBA.password.XXXXXX")
     printf 'ISC_USER=SYSDBA\nISC_PASSWD=%q\nISC_PASSWORD=%q\n' "$sysdba_password" "$sysdba_password" > "$credentials"
@@ -73,14 +84,14 @@ if [[ -n $FIREBIRD_DATABASE && ! -e $DBPATH/$FIREBIRD_DATABASE ]]; then (
     if [[ -n $owner && $owner != SYSDBA ]]; then
         password=$FIREBIRD_PASSWORD
         secret="$VOLUME/etc/$owner.password"
-        users=$(gsec -display "$owner")
+        users=$(bootstrap gsec -display "$owner")
         if ! awk -v user="$owner" '$1 == user && NF >= 3 {found=1} END {exit !found}' <<< "$users"; then
             if [[ -z $password ]]; then
                 password=$(new_password)
                 printf '%s\n' "$password" > "$secret"
             fi
             check_password FIREBIRD_PASSWORD "$password"
-            gsec -add "$owner" -pw "$password"
+            bootstrap gsec -add "$owner" -pw "$password"
         elif [[ -z $password ]]; then
             [[ -f $secret ]] || fail "Set FIREBIRD_PASSWORD for existing user $owner"
             password=$(< "$secret")
@@ -92,7 +103,7 @@ if [[ -n $FIREBIRD_DATABASE && ! -e $DBPATH/$FIREBIRD_DATABASE ]]; then (
         export ISC_USER="$owner" ISC_PASSWORD="$password"
     fi
     printf "CREATE DATABASE '%s/database.fdb' DEFAULT CHARACTER SET UTF8;\nQUIT;\n" \
-        "$work" | isql -bail
+        "$work" | bootstrap isql -bail
     chown firebird:firebird "$work/database.fdb"
     mv -T "$work/database.fdb" "$DBPATH/$FIREBIRD_DATABASE"
 ); fi

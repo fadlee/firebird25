@@ -4,7 +4,13 @@ set -euo pipefail
 image=${1:-firebird:2.5.9-arm64}
 platform=${2:-linux/arm64}
 fixture=${3:-}
-legacy=jacobalberty/firebird@sha256:00b80810d5fc005e296f17967691a7270888655816f116da76de024d17288429
+variant=${4:-sc}
+if [[ $image == --seed ]]; then variant=${3:-sc}; fi
+case $variant in
+    sc) server=fb_smp_server; digest=00b80810d5fc005e296f17967691a7270888655816f116da76de024d17288429 ;;
+    ss) server=fbserver; digest=b363e72627bd74ab5e2d77b9de621d3d5942eb803147d819b62e6e5782f78d01 ;;
+    *) echo 'Expected variant sc or ss' >&2; exit 1 ;;
+esac
 prefix=/usr/local/firebird
 
 if [[ $image != --seed ]]; then
@@ -49,10 +55,10 @@ SQL
 }
 
 if [[ $image == --seed ]]; then
-    seed=${2:?usage: smoke-test.sh --seed OUTPUT.tar}
+    seed=${2:?usage: smoke-test.sh --seed OUTPUT.tar [sc|ss]}
     container=$(docker run -d --platform linux/amd64 --health-interval 2s --mount "$mount" \
         -e ISC_PASSWORD=SmokeDBA -e FIREBIRD_DATABASE=smoke.fdb \
-        -e FIREBIRD_USER=app -e FIREBIRD_PASSWORD=SmokeApp "$legacy")
+        -e FIREBIRD_USER=app -e FIREBIRD_PASSWORD=SmokeApp "jacobalberty/firebird@sha256:$digest")
     seed_database SmokeApp
     docker exec -i "$container" sh -c 'cat >> /firebird/etc/aliases.conf' <<'EOF'
 
@@ -78,7 +84,7 @@ container=$(docker run -d --mount "$mount" \
     -e ISC_PASSWORD_FILE=/run/secrets/sysdba -e FIREBIRD_DATABASE=smoke.fdb \
     -e FIREBIRD_USER=app -e FIREBIRD_PASSWORD="$app_password" "$image")
 seed_database "$app_password"
-version=$(docker exec "$container" fb_smp_server -z)
+version=$(docker exec "$container" "$prefix/bin/$server" -z)
 [[ $version == *2.5.9.27139* ]]
 # Reproduce the ownership of a database initialized by the legacy entrypoint.
 docker exec "$container" chown 0:0 /firebird/data/smoke.fdb
@@ -107,7 +113,7 @@ SQL
 restart
 check_data SYSDBA SmokeDBA /firebird/data/smoke.fdb
 check_data app "$app_password" /firebird/data/smoke.fdb
-printf '%s\n' "PASS: $platform, $version; login TCP, kolasi ICU, shutdown, dan persistensi"
+printf '%s\n' "PASS: $platform/$variant, $version; TCP login, ICU collation, shutdown, and persistence"
 
 if [[ -n $fixture ]]; then
     docker rm -f "$container" >/dev/null
@@ -129,5 +135,5 @@ SQL
         echo 'Healthcheck accepted an incorrect password' >&2
         exit 1
     fi
-    printf '%s\n' "PASS: volume jacobalberty/firebird:v2.5.9-sc pada $platform; alias, kredensial, dan healthcheck SQL"
+    printf '%s\n' "PASS: jacobalberty/firebird:v2.5.9-$variant volume on $platform; aliases, credentials, and SQL healthcheck"
 fi

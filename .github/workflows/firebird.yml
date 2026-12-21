@@ -1,4 +1,4 @@
-name: Firebird 2.5.9 SuperClassic
+name: Firebird 2.5.9 SC and SS
 
 on:
   pull_request:
@@ -24,12 +24,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Seed a volume using jacobalberty/firebird:v2.5.9-sc
-        run: ./smoke-test.sh --seed "$RUNNER_TEMP/legacy.tar"
+      - name: Seed one volume per upstream variant
+        run: |
+          for variant in sc ss; do
+            ./smoke-test.sh --seed "$RUNNER_TEMP/legacy-$variant.tar" "$variant"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: legacy-volume
-          path: ${{ runner.temp }}/legacy.tar
+          path: ${{ runner.temp }}/legacy-*.tar
           if-no-files-found: error
           retention-days: 1
 
@@ -40,6 +43,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        variant: [sc, ss]
+        arch: [amd64, arm64]
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -47,6 +52,7 @@ jobs:
             runner: ubuntu-24.04-arm
     env:
       ARCH: ${{ matrix.arch }}
+      VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -57,19 +63,20 @@ jobs:
           path: ${{ runner.temp }}
       - name: Build and test on the native runner
         run: |
-          docker buildx build --platform "linux/$ARCH" --provenance=false --load --tag "firebird25:$ARCH" \
+          docker buildx build --platform "linux/$ARCH" --provenance=false --load \
+            --build-arg "FIREBIRD_VARIANT=$VARIANT" --tag "firebird25:$VARIANT-$ARCH" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label org.opencontainers.image.version=2.5.9 .
-          ./smoke-test.sh "firebird25:$ARCH" "linux/$ARCH" "$RUNNER_TEMP/legacy.tar"
+          ./smoke-test.sh "firebird25:$VARIANT-$ARCH" "linux/$ARCH" "$RUNNER_TEMP/legacy-$VARIANT.tar" "$VARIANT"
       - name: Export the tested image
         if: github.repository_owner == 'fadlee' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: docker save -o "$RUNNER_TEMP/image-$ARCH.tar" "firebird25:$ARCH"
+        run: docker save -o "$RUNNER_TEMP/image-$VARIANT-$ARCH.tar" "firebird25:$VARIANT-$ARCH"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.repository_owner == 'fadlee' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: image-${{ matrix.arch }}
-          path: ${{ runner.temp }}/image-${{ matrix.arch }}.tar
+          name: image-${{ matrix.variant }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image-${{ matrix.variant }}-${{ matrix.arch }}.tar
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -81,10 +88,16 @@ jobs:
     timeout-minutes: 10
     permissions:
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [sc, ss]
+    env:
+      VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          pattern: image-*
+          pattern: image-${{ matrix.variant }}-*
           path: ${{ runner.temp }}/images
           merge-multiple: true
       - name: Push tested images and publish the multiarch manifest
@@ -92,17 +105,20 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          build="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          build="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$VARIANT"
           for arch in amd64 arm64; do
-            docker load -i "$RUNNER_TEMP/images/image-$arch.tar"
-            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "firebird25:$arch")" = "linux/$arch"
-            docker tag "firebird25:$arch" "$IMAGE:$build-$arch"
+            local_tag="firebird25:$VARIANT-$arch"
+            docker load -i "$RUNNER_TEMP/images/image-$VARIANT-$arch.tar"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$local_tag")" = "linux/$arch"
+            docker tag "$local_tag" "$IMAGE:$build-$arch"
             docker push "$IMAGE:$build-$arch"
           done
-          docker buildx imagetools create \
-            -t "$IMAGE:2.5.9" -t "$IMAGE:v2.5.9-sc" \
-            "$IMAGE:$build-amd64" "$IMAGE:$build-arm64"
-          for tag in 2.5.9 v2.5.9-sc; do
+          tags=("v2.5.9-$VARIANT")
+          if [[ $VARIANT == sc ]]; then tags+=(2.5.9); fi
+          flags=()
+          for tag in "${tags[@]}"; do flags+=(-t "$IMAGE:$tag"); done
+          docker buildx imagetools create "${flags[@]}" "$IMAGE:$build-amd64" "$IMAGE:$build-arm64"
+          for tag in "${tags[@]}"; do
             docker buildx imagetools inspect --raw "$IMAGE:$tag" | jq -e '
               [.manifests[].platform | "\(.os)/\(.architecture)"] | sort == ["linux/amd64","linux/arm64"]'
           done
